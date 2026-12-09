@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mijn Diamond Paintings</title>
+
+<style>
+* { box-sizing:border-box; }
+
+body {
+  font-family: Arial, sans-serif;
+  background:#f4f4f8;
+  color:#333;
+  margin:0;
+}
+
+header {
+  background:#7255a5;
+  color:white;
+  padding:20px;
+  text-align:center;
+}
+
+main {
+  max-width:850px;
+  margin:auto;
+  padding:15px;
+}
+
+button {
+  background:#7255a5;
+  color:white;
+  border:0;
+  padding:11px 15px;
+  border-radius:7px;
+  cursor:pointer;
+  margin:3px;
+}
+
+button.secondary { background:#777; }
+button.danger { background:#bd4545; }
+button.green { background:#36865b; }
+
+input, textarea, select {
+  width:100%;
+  padding:11px;
+  margin:6px 0 12px;
+  border:1px solid #ccc;
+  border-radius:6px;
+  font-size:15px;
+}
+
+.card {
+  background:white;
+  border-radius:10px;
+  padding:15px;
+  margin:12px 0;
+  box-shadow:0 2px 6px #0001;
+}
+
+.card img {
+  width:100%;
+  max-height:220px;
+  object-fit:contain;
+  border-radius:7px;
+}
+
+.time {
+  font-size:27px;
+  font-weight:bold;
+  color:#7255a5;
+  margin:12px 0;
+}
+
+.hidden { display:none; }
+
+.row {
+  display:flex;
+  flex-wrap:wrap;
+  gap:5px;
+  align-items:center;
+}
+
+.row button { flex:1; }
+
+.small {
+  font-size:13px;
+  color:#777;
+}
+
+.session {
+  border-top:1px solid #eee;
+  padding:9px 0;
+}
+
+h2 { color:#7255a5; }
+
+</style>
+</head>
+
+<body>
+
+<header>
+  <h1>💎 Mijn Diamond Paintings</h1>
+  <div>Mijn projecten en tijdregistratie</div>
+</header>
+
+<main>
+
+<div class="row">
+  <button onclick="showProjects()">Mijn projecten</button>
+  <button onclick="showForm()">+ Nieuw project</button>
+  <button onclick="backup()">Back-up maken</button>
+  <button onclick="restore()">Back-up terugzetten</button>
+</div>
+
+<section id="projects"></section>
+
+<section id="form" class="card hidden">
+  <h2>Diamond painting toevoegen</h2>
+
+  <input id="name" placeholder="Naam van de diamond painting">
+
+  <label>Foto van je project</label>
+  <input type="file" id="photo" accept="image/*">
+
+  <label>Startdatum</label>
+  <input type="date" id="startdate">
+
+  <textarea id="description" placeholder="Omschrijving (optioneel)"></textarea>
+
+  <button onclick="saveProject()">Opslaan</button>
+  <button class="secondary" onclick="showProjects()">Annuleren</button>
+</section>
+
+<section id="detail" class="hidden"></section>
+
+</main>
+
+<script>
+const DB = "DiamondPaintingDB";
+const STORE = "data";
+
+let state = {
+  projects: [],
+  active: null
+};
+
+let currentId = null;
+
+function openDB() {
+  return new Promise((resolve,reject) => {
+    const req = indexedDB.open(DB,1);
+
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore(STORE);
+    };
+
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function load() {
+  const db = await openDB();
+
+  return new Promise(resolve => {
+    const req = db.transaction(STORE).objectStore(STORE).get("state");
+
+    req.onsuccess = () => {
+      if(req.result) state = req.result;
+      resolve();
+    };
+  });
+}
+
+async function save() {
+  const db = await openDB();
+
+  return new Promise((resolve,reject) => {
+    const tx = db.transaction(STORE,"readwrite");
+    tx.objectStore(STORE).put(state,"state");
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function formatTime(ms) {
+  let total = Math.floor(ms/1000);
+  let h = Math.floor(total/3600);
+  let m = Math.floor((total%3600)/60);
+  let s = total%60;
+
+  return `${h} uur ${m} min ${s} sec`;
+}
+
+function totalTime(project) {
+  let total = project.sessions.reduce(
+    (sum,s) => sum + s.duration,0
+  );
+
+  if(state.active && state.active.id === project.id) {
+    total += state.active.elapsed;
+    if(state.active.running) {
+      total += Date.now()-state.active.started;
+    }
+  }
+
+  return total;
+}
+
+function showProjects() {
+  document.getElementById("form").classList.add("hidden");
+  document.getElementById("detail").classList.add("hidden");
+
+  const area = document.getElementById("projects");
+  area.classList.remove("hidden");
+
+  if(!state.projects.length) {
+    area.innerHTML = `
+      <div class="card">
+        <h2>Welkom!</h2>
+        <p>Je hebt nog geen diamond paintings toegevoegd.</p>
+        <button onclick="showForm()">Eerste project toevoegen</button>
+      </div>`;
+    return;
+  }
+
+  area.innerHTML = state.projects.map(p => `
+    <div class="card">
+      ${p.photo ? `<img src="${p.photo}">` : ""}
+      <h2>${escapeHTML(p.name)}</h2>
+      <p>${escapeHTML(p.status)}</p>
+      <div class="time">${formatTime(totalTime(p))}</div>
+      <button onclick="openProject('${p.id}')">Open project</button>
+    </div>
+  `).join("");
+}
+
+function showForm() {
+  currentId = null;
+  document.getElementById("name").value = "";
+  document.getElementById("description").value = "";
+  document.getElementById("startdate").value =
+    new Date().toISOString().slice(0,10);
+  document.getElementById("photo").value = "";
+
+  document.getElementById("projects").classList.add("hidden");
+  document.getElementById("detail").classList.add("hidden");
+  document.getElementById("form").classList.remove("hidden");
+}
+
+async function saveProject() {
+  const name = document.getElementById("name").value.trim();
+
+  if(!name) {
+    alert("Vul een naam in.");
+    return;
+  }
+
+  let photo = "";
+
+  const file = document.getElementById("photo").files[0];
+
+  if(file) {
+    photo = await new Promise(resolve => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  if(currentId) {
+    const p = state.projects.find(x => x.id === currentId);
+    p.name = name;
+    p.description = document.getElementById("description").value;
+    p.startdate = document.getElementById("startdate").value;
+    if(photo) p.photo = photo;
+  } else {
+    state.projects.push({
+      id: crypto.randomUUID(),
+      name,
+      photo,
+      description: document.getElementById("description").value,
+      startdate: document.getElementById("startdate").value,
+      status:"Bezig",
+      sessions:[]
+    });
+  }
+
+  await save();
+  showProjects();
+}
+
+function openProject(id) {
+  const p = state.projects.find(x => x.id === id);
+  if(!p) return;
+
+  document.getElementById("projects").classList.add("hidden");
+  document.getElementById("form").classList.add("hidden");
+
+  const area = document.getElementById("detail");
+  area.classList.remove("hidden");
+
+  currentId = id;
+
+  renderDetail();
+}
+
+function renderDetail() {
+  const p = state.projects.find(x => x.id === currentId);
+  if(!p) return;
+
+  const active = state.active && state.active.id === p.id;
+
+  let timer = active
+    ? state.active.elapsed +
+      (state.active.running ? Date.now()-state.active.started : 0)
+    : 0;
+
+  document.getElementById("detail").innerHTML = `
+    <div class="card">
+      ${p.photo ? `<img src="${p.photo}">` : ""}
+      <h2>${escapeHTML(p.name)}</h2>
+      <p>${escapeHTML(p.description || "")}</p>
+      <p class="small">Startdatum: ${escapeHTML(p.startdate || "-")}</p>
+      <p>Status:
+        <select id="status" onchange="changeStatus(this.value)">
+          ${["Nog te doen","Bezig","Gepauzeerd","Afgerond"].map(s =>
+            `<option ${p.status===s?"selected":""}>${s}</option>`
+          ).join("")}
+        </select>
+      </p>
+
+      <h3>Totale werktijd</h3>
+      <div class="time" id="total">${formatTime(totalTime(p))}</div>
+
+      <h3>Timer</h3>
+      <div class="time" id="timer">${formatTime(timer)}</div>
+
+      <div class="row">
+        <button class="green" onclick="startTimer()">▶ Start</button>
+        <button class="secondary" onclick="pauseTimer()">⏸ Pauze</button>
+        <button class="danger" onclick="stopTimer()">⏹ Stop</button>
+      </div>
+
+      <h3>Handmatig tijd toevoegen</h3>
+
+      <label>Datum</label>
+      <input type="date" id="manualDate"
+        value="${new Date().toISOString().slice(0,10)}">
+
+      <label>Aantal uren</label>
+      <input type="number" id="manualHours" min="0" value="0">
+
+      <label>Aantal minuten</label>
+      <input type="number" id="manualMinutes" min="0" max="59" value="0">
+
+      <button onclick="addManual()">Tijd toevoegen</button>
+
+      <h3>Werksessies</h3>
+
+      <div id="sessions">
+        ${p.sessions.slice().reverse().map((s,i) => `
+          <div class="session">
+            ${escapeHTML(s.date)} -
+            ${formatTime(s.duration)}
+            <button class="danger" onclick="deleteSession(${p.sessions.length-1-i})">Verwijderen</button>
+          </div>
+        `).join("") || "<p>Nog geen sessies.</p>"}
+      </div>
+
+      <button onclick="editProject()">Project wijzigen</button>
+      <button class="danger" onclick="deleteProject()">Project verwijderen</button>
+      <button class="secondary" onclick="showProjects()">Terug</button>
+    </div>
+  `;
+}
+
+async function startTimer() {
+  if(state.active && state.active.id !== currentId) {
+    alert("Stop eerst de timer van je andere project.");
+    return;
+  }
+
+  if(!state.active) {
+    state.active = {
+      id:currentId,
+      elapsed:0,
+      started:Date.now(),
+      running:true
+    };
+  } else if(!state.active.running) {
+    state.active.started = Date.now();
+    state.active.running = true;
+  }
+
+  await save();
+  renderDetail();
+}
+
+async function pauseTimer() {
+  if(!state.active || state.active.id !== currentId ||
+     !state.active.running) return;
+
+  state.active.elapsed += Date.now()-state.active.started;
+  state.active.running = false;
+
+  await save();
+  renderDetail();
+}
+
+async function stopTimer() {
+  if(!state.active || state.active.id !== currentId) return;
+
+  let duration = state.active.elapsed;
+
+  if(state.active.running) {
+    duration += Date.now()-state.active.started;
+  }
+
+  if(duration > 0) {
+    const p = state.projects.find(x => x.id === currentId);
+    p.sessions.push({
+      date:new Date().toISOString().slice(0,10),
+      duration
+    });
+  }
+
+  state.active = null;
+
+  await save();
+  renderDetail();
+}
+
+async function addManual() {
+  const hours = Number(document.getElementById("manualHours").value);
+  const minutes = Number(document.getElementById("manualMinutes").value);
+
+  if(!Number.isFinite(hours) || !Number.isFinite(minutes) ||
+     hours < 0 || minutes < 0 || minutes > 59 ||
+     (!hours && !minutes)) {
+    alert("Vul een geldige tijd in.");
+    return;
+  }
+
+  const p = state.projects.find(x => x.id === currentId);
+
+  p.sessions.push({
+    date:document.getElementById("manualDate").value,
+    duration:(hours*60+minutes)*60000
+  });
+
+  await save();
+  renderDetail();
+}
+
+async function deleteSession(index) {
+  if(!confirm("Deze tijdregistratie verwijderen?")) return;
+
+  const p = state.projects.find(x => x.id === currentId);
+  p.sessions.splice(index,1);
+
+  await save();
+  renderDetail();
+}
+
+async function changeStatus(value) {
+  const p = state.projects.find(x => x.id === currentId);
+  p.status = value;
+  await save();
+}
+
+function editProject() {
+  const p = state.projects.find(x => x.id === currentId);
+
+  document.getElementById("name").value = p.name;
+  document.getElementById("description").value = p.description;
+  document.getElementById("startdate").value = p.startdate;
+  document.getElementById("photo").value = "";
+
+  document.getElementById("detail").classList.add("hidden");
+  document.getElementById("form").classList.remove("hidden");
+}
+
+async function deleteProject() {
+  if(!confirm("Dit project definitief verwijderen?")) return;
+
+  if(state.active && state.active.id === currentId) {
+    alert("Stop eerst de timer voordat je dit project verwijdert.");
+    return;
+  }
+
+  state.projects = state.projects.filter(p => p.id !== currentId);
+
+  await save();
+  showProjects();
+}
+
+async function backup() {
+  await save();
+
+  const blob = new Blob(
+    [JSON.stringify(state)],
+    {type:"application/json"}
+  );
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+
+  a.href = url;
+  a.download = "diamond-painting-backup.json";
+  a.click();
+
+  URL.revokeObjectURL(url);
+}
+
+function restore() {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ".json,application/json";
+
+  input.onchange = async () => {
+    const file = input.files[0];
+    if(!file) return;
+
+    try {
+      const data = JSON.parse(await file.text());
+
+      if(!data || !Array.isArray(data.projects)) {
+        throw new Error("Ongeldig back-upbestand");
+      }
+
+      if(!confirm("Je huidige gegevens worden vervangen door de back-up. Doorgaan?"))
+        return;
+
+      state = data;
+      await save();
+      showProjects();
+
+    } catch(e) {
+      alert("Dit back-upbestand kan niet worden geopend.");
+    }
+  };
+
+  input.click();
+}
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, c => ({
+    "&":"&amp;",
+    "<":"&lt;",
+    ">":"&gt;",
+    '"':"&quot;",
+    "'":"&#39;"
+  })[c]);
+}
+
+setInterval(() => {
+  if(state.active && state.active.running &&
+     !document.getElementById("detail").classList.contains("hidden")) {
+    renderDetail();
+  }
+},1000);
+
+(async function() {
+  await load();
+  showProjects();
+})();
+</script>
+
+</body>
+</html>
